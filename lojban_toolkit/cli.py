@@ -11,7 +11,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from .dictionary import DictionaryIndex
-from .morphology import classify_word, split_words, WordClass
+from .morphology import classify_word, split_words, WordClass, find_similar_words
 from .corpus import load_tatoeba, search_pairs
 
 console = Console()
@@ -87,6 +87,8 @@ def _explode_lojban(text: str, index: DictionaryIndex):
     table.add_column("Definition", style="white", max_width=60)
     table.add_column("Gloss", style="yellow")
 
+    unknown_words = []  # Track words we couldn't find
+
     for word in words:
         classification = classify_word(word)
         valsi = index.lookup_lojban(word)
@@ -108,12 +110,23 @@ def _explode_lojban(text: str, index: DictionaryIndex):
                     definition = f"[rafsi of {source}]"
                     gloss = "-"
             else:
-                definition = "(not found)"
+                # Track for spelling suggestions
+                unknown_words.append(word)
+                definition = "[red](not found)[/red]"
                 gloss = "-"
 
         table.add_row(word, word_type, definition, gloss)
 
     console.print(table)
+
+    # Show spelling suggestions for unknown words
+    if unknown_words:
+        console.print()
+        for word in unknown_words:
+            suggestions = find_similar_words(word, index, max_distance=2, limit=3)
+            if suggestions:
+                suggestion_strs = [f"[green]{s.word}[/green]" for s in suggestions]
+                console.print(f"[yellow]'{word}'[/yellow] not found. Did you mean: {', '.join(suggestion_strs)}?")
 
 
 def _explode_english(text: str, index: DictionaryIndex):
@@ -195,6 +208,18 @@ def define(word: str):
 
     if not valsi:
         console.print(f"[yellow]Word '{word}' not found[/yellow]")
+
+        # Try to find similar words
+        suggestions = find_similar_words(word.lower(), index, max_distance=2, limit=5)
+        if suggestions:
+            console.print("\n[cyan]Did you mean:[/cyan]")
+            for s in suggestions:
+                suggested_valsi = index.lookup_lojban(s.word)
+                if suggested_valsi:
+                    gloss = ", ".join(suggested_valsi.glosswords[:3]) if suggested_valsi.glosswords else suggested_valsi.definition[:40]
+                    console.print(f"  [green]{s.word}[/green] ({s.distance} edit{'s' if s.distance > 1 else ''}) - {gloss}")
+                else:
+                    console.print(f"  [green]{s.word}[/green] ({s.distance} edit{'s' if s.distance > 1 else ''})")
         return
 
     # Build rich display
