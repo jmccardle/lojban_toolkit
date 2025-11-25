@@ -87,11 +87,13 @@ def _explode_lojban(text: str, index: DictionaryIndex):
     table.add_column("Definition", style="white", max_width=60)
     table.add_column("Gloss", style="yellow")
 
-    unknown_words = []  # Track words we couldn't find
+    unknown_words = []  # Track words we couldn't find (ambiguous suggestions)
+    auto_corrections = []  # Track auto-corrected words
 
     for word in words:
         classification = classify_word(word)
         valsi = index.lookup_lojban(word)
+        display_word = word
 
         word_type = classification.word_class.name.lower()
 
@@ -110,20 +112,47 @@ def _explode_lojban(text: str, index: DictionaryIndex):
                     definition = f"[rafsi of {source}]"
                     gloss = "-"
             else:
-                # Track for spelling suggestions
-                unknown_words.append(word)
-                definition = "[red](not found)[/red]"
-                gloss = "-"
+                # Try spelling suggestions
+                suggestions = find_similar_words(word, index, max_distance=2, limit=3)
+                distance_1_suggestions = [s for s in suggestions if s.distance == 1]
 
-        table.add_row(word, word_type, definition, gloss)
+                if len(distance_1_suggestions) == 1:
+                    # Auto-correct: exactly one suggestion with distance 1
+                    corrected = distance_1_suggestions[0].word
+                    auto_corrections.append((word, corrected))
+                    valsi = index.lookup_lojban(corrected)
+                    display_word = f"{word}→{corrected}"
+                    if valsi:
+                        definition = valsi.definition[:70] + "..." if len(valsi.definition) > 70 else valsi.definition
+                        gloss = ", ".join(valsi.glosswords[:3]) if valsi.glosswords else "-"
+                    else:
+                        definition = f"[corrected to {corrected}]"
+                        gloss = "-"
+                elif suggestions:
+                    # Ambiguous: track for "Did you mean" message
+                    unknown_words.append((word, suggestions))
+                    definition = "[red](not found)[/red]"
+                    gloss = "-"
+                else:
+                    # No suggestions at all
+                    unknown_words.append((word, []))
+                    definition = "[red](not found)[/red]"
+                    gloss = "-"
+
+        table.add_row(display_word, word_type, definition, gloss)
 
     console.print(table)
 
-    # Show spelling suggestions for unknown words
+    # Show auto-correction summary
+    if auto_corrections:
+        console.print()
+        for orig, corrected in auto_corrections:
+            console.print(f"[magenta]Auto-corrected '[yellow]{orig}[/yellow]' → '[green]{corrected}[/green]'[/magenta]")
+
+    # Show spelling suggestions for ambiguous unknown words
     if unknown_words:
         console.print()
-        for word in unknown_words:
-            suggestions = find_similar_words(word, index, max_distance=2, limit=3)
+        for word, suggestions in unknown_words:
             if suggestions:
                 suggestion_strs = [f"[green]{s.word}[/green]" for s in suggestions]
                 console.print(f"[yellow]'{word}'[/yellow] not found. Did you mean: {', '.join(suggestion_strs)}?")
@@ -205,13 +234,20 @@ def define(word: str):
     """Show full definition of a Lojban word."""
     index = get_index()
     valsi = index.lookup_lojban(word.lower())
+    corrected_from = None
 
     if not valsi:
-        console.print(f"[yellow]Word '{word}' not found[/yellow]")
-
         # Try to find similar words
         suggestions = find_similar_words(word.lower(), index, max_distance=2, limit=5)
-        if suggestions:
+
+        # Auto-correct if exactly one suggestion with edit distance 1
+        distance_1_suggestions = [s for s in suggestions if s.distance == 1]
+        if len(distance_1_suggestions) == 1:
+            corrected_from = word
+            word = distance_1_suggestions[0].word
+            valsi = index.lookup_lojban(word)
+        elif suggestions:
+            console.print(f"[yellow]Word '{word}' not found[/yellow]")
             console.print("\n[cyan]Did you mean:[/cyan]")
             for s in suggestions:
                 suggested_valsi = index.lookup_lojban(s.word)
@@ -220,7 +256,14 @@ def define(word: str):
                     console.print(f"  [green]{s.word}[/green] ({s.distance} edit{'s' if s.distance > 1 else ''}) - {gloss}")
                 else:
                     console.print(f"  [green]{s.word}[/green] ({s.distance} edit{'s' if s.distance > 1 else ''})")
-        return
+            return
+        else:
+            console.print(f"[yellow]Word '{word}' not found[/yellow]")
+            return
+
+    # Show auto-correction notice if applicable
+    if corrected_from:
+        console.print(f"[magenta]Auto-corrected '[yellow]{corrected_from}[/yellow]' → '[green]{word}[/green]'[/magenta]\n")
 
     # Build rich display
     text = Text()
