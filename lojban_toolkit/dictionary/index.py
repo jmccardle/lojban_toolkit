@@ -133,8 +133,27 @@ class DictionaryIndex:
                 self._selmaho_index[valsi.selmaho].append(valsi)
 
     def lookup_lojban(self, word: str) -> Optional[Valsi]:
-        """Look up a Lojban word directly."""
-        return self._lojban_index.get(word.lower())
+        """Look up a Lojban word directly.
+
+        Handles period-prefix normalization for cmavo (attitudinals).
+        E.g., 'ei' will also check '.ei', and '.ui' will also check 'ui'.
+        """
+        word = word.lower()
+
+        # Try exact match first
+        result = self._lojban_index.get(word)
+        if result:
+            return result
+
+        # Try with/without period prefix for cmavo
+        if word.startswith('.'):
+            # Try without period
+            result = self._lojban_index.get(word[1:])
+        else:
+            # Try with period prefix
+            result = self._lojban_index.get('.' + word)
+
+        return result
 
     def lookup_english(self, term: str, limit: int = 10) -> list[SearchResult]:
         """Look up English term and return matching Lojban words, ranked by relevance."""

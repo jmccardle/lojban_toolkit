@@ -16,6 +16,9 @@ from .corpus import load_tatoeba, search_pairs
 
 console = Console()
 
+# Default corpus path
+DEFAULT_CORPUS_PATH = Path("/home/john/Development/lojban_tech/Sentence pairs in English-Lojban - 2025-11-24.tsv")
+
 # Global state for loaded resources
 _index: Optional[DictionaryIndex] = None
 _tatoeba_pairs: Optional[list] = None
@@ -490,6 +493,531 @@ def check(text: str, as_json: bool, warn_missing: bool):
             console.print(f"[blue]ℹ INFO:[/blue] {issue.message}")
             if issue.suggestion:
                 console.print(f"  [dim]→ {issue.suggestion}[/dim]")
+
+
+@main.group()
+def practice():
+    """Interactive Lojban exercises with progress tracking."""
+    pass
+
+
+@practice.command("start")
+@click.option("--type", "-t", "exercise_type",
+              type=click.Choice(["translation", "fill-blank", "multiple-choice", "word-order", "mixed"]),
+              default="mixed", help="Exercise type")
+@click.option("--difficulty", "-d", type=click.IntRange(1, 5), default=None,
+              help="Difficulty level (1-5)")
+@click.option("--count", "-n", type=int, default=10,
+              help="Number of exercises per session")
+@click.option("--review", "-r", is_flag=True,
+              help="Focus on words due for review (spaced repetition)")
+def practice_start(exercise_type: str, difficulty: Optional[int], count: int, review: bool):
+    """Start an interactive practice session.
+
+    Features:
+    - Timed responses (tracks how long each answer takes)
+    - Press 'p' during input to pause and see word definitions
+    - Progress tracked in ~/.lojban_toolkit/progress.json
+    - Spaced repetition for optimal learning
+
+    Examples:
+        lojban practice start
+        lojban practice start --type fill-blank --difficulty 2
+        lojban practice start --review  # Focus on due words
+    """
+    from datetime import datetime
+    import time
+
+    from .exercises import (
+        ExerciseGenerator,
+        ExerciseType as ET,
+        Difficulty,
+        AnswerChecker,
+        ProgressTracker,
+        ExerciseAttempt,
+        create_default_tranches,
+    )
+
+    # Map CLI type to ExerciseType
+    type_map = {
+        "translation": [ET.TRANSLATION_TO_LOJBAN, ET.TRANSLATION_TO_ENGLISH],
+        "fill-blank": [ET.FILL_BLANK_SUMTI, ET.FILL_BLANK_SELBRI],
+        "multiple-choice": [ET.MULTIPLE_CHOICE],
+        "word-order": [ET.WORD_ORDER],
+        "mixed": list(ET),
+    }
+    allowed_types = type_map.get(exercise_type, list(ET))
+
+    # Map difficulty
+    diff_map = {
+        1: Difficulty.BEGINNER,
+        2: Difficulty.ELEMENTARY,
+        3: Difficulty.INTERMEDIATE,
+        4: Difficulty.ADVANCED,
+        5: Difficulty.EXPERT,
+    }
+    target_difficulty = diff_map.get(difficulty) if difficulty else None
+
+    index = get_index()
+
+    # Load corpus and create generator
+    corpus_path = DEFAULT_CORPUS_PATH
+    if not corpus_path.exists():
+        console.print(f"[red]Corpus not found: {corpus_path}[/red]")
+        return
+
+    console.print("[dim]Loading exercises...[/dim]")
+    generator = ExerciseGenerator.from_paths(corpus_path, index)
+    checker = AnswerChecker(index)
+
+    # Initialize progress tracker
+    tracker = ProgressTracker()
+    data = tracker.load()
+
+    # Initialize tranches if needed
+    if not data.tranches:
+        console.print("[dim]Initializing vocabulary tranches...[/dim]")
+        tranches = create_default_tranches(corpus_path, index)
+        tracker.initialize_tranches(tranches)
+        data = tracker.load()
+
+    # Get target words based on mode
+    target_words = None
+    if review:
+        due_words = data.get_words_due_for_review()
+        if due_words:
+            target_words = due_words[:50]  # Limit for efficiency
+            console.print(f"[cyan]Review mode:[/cyan] {len(due_words)} words due for review")
+        else:
+            console.print("[yellow]No words due for review. Using active vocabulary.[/yellow]")
+            target_words = tracker.get_active_words()
+    else:
+        target_words = tracker.get_active_words()
+
+    # Start session
+    session = tracker.start_session()
+    console.print()
+    console.print(Panel(
+        f"[bold cyan]Practice Session[/bold cyan]\n"
+        f"Type: {exercise_type} | Difficulty: {difficulty or 'auto'} | Exercises: {count}\n"
+        f"[dim]Press Ctrl+C to pause or quit[/dim]",
+        title="Starting",
+    ))
+    console.print()
+
+    import random
+
+    exercises_done = 0
+    try:
+        while exercises_done < count:
+            # Generate exercise
+            selected_type = random.choice(allowed_types)
+            exercise = generator.generate_exercise(
+                exercise_type=selected_type,
+                target_words=target_words[:20] if target_words else None,
+                difficulty=target_difficulty,
+            )
+
+            if not exercise:
+                # Try without target words
+                exercise = generator.generate_exercise(
+                    exercise_type=selected_type,
+                    difficulty=target_difficulty,
+                )
+
+            if not exercise:
+                continue  # Skip if still can't generate
+
+            # Display exercise
+            console.print(f"[bold]Exercise {exercises_done + 1}/{count}[/bold] [{exercise.exercise_type.name}]")
+            console.print()
+
+            # Show glossary for unfamiliar words (not in unlocked tranches)
+            unlocked_words = set(tracker.get_active_words())
+            unfamiliar = [w for w in exercise.target_words if w not in unlocked_words]
+            if unfamiliar:
+                glossary_lines = []
+                for word in unfamiliar[:5]:  # Limit to 5
+                    valsi = index.lookup_lojban(word)
+                    if valsi:
+                        gloss = ", ".join(valsi.glosswords[:2]) if valsi.glosswords else valsi.definition[:30]
+                        glossary_lines.append(f"  [cyan]{word}[/cyan] = {gloss}")
+                if glossary_lines:
+                    console.print("[dim]New words:[/dim]")
+                    for line in glossary_lines:
+                        console.print(line)
+                    console.print()
+
+            console.print(Panel(exercise.prompt, title="Question"))
+
+            # Get answer with timing
+            session.start_exercise()
+            start_time = time.time()
+
+            try:
+                user_answer = console.input("[cyan]Your answer:[/cyan] ")
+            except KeyboardInterrupt:
+                # Handle pause
+                console.print("\n")
+                _handle_pause(session, exercise, index)
+                # Re-prompt
+                try:
+                    user_answer = console.input("[cyan]Your answer:[/cyan] ")
+                except KeyboardInterrupt:
+                    console.print("\n[yellow]Session ended by user.[/yellow]")
+                    break
+
+            response_time_ms = int((time.time() - start_time) * 1000)
+
+            # Check answer
+            result = checker.check(exercise, user_answer)
+
+            # Update session
+            session.complete_exercise(result.is_correct)
+
+            # Display result
+            if result.is_correct:
+                console.print(f"[green]✓ {result.feedback}[/green]")
+            else:
+                console.print(f"[red]✗ {result.feedback}[/red]")
+                if result.suggestion:
+                    console.print(f"  [dim]{result.suggestion}[/dim]")
+
+            # Show timing
+            time_str = f"{response_time_ms / 1000:.1f}s"
+            if response_time_ms > 10000:
+                console.print(f"  [yellow]Time: {time_str} (struggling?)[/yellow]")
+            else:
+                console.print(f"  [dim]Time: {time_str}[/dim]")
+
+            # Record attempt
+            attempt = ExerciseAttempt(
+                exercise_id=exercise.id,
+                timestamp=datetime.now(),
+                user_answer=user_answer,
+                is_correct=result.is_correct,
+                response_time_ms=response_time_ms,
+                words_tested=exercise.target_words,
+            )
+            tracker.record_attempt(attempt)
+
+            exercises_done += 1
+            console.print()
+
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Session interrupted.[/yellow]")
+
+    # End session and show summary
+    summary = tracker.end_session()
+    if summary:
+        _show_session_summary(summary, data)
+
+
+def _handle_pause(session, exercise, index):
+    """Handle pause during practice."""
+    from .parser import parse as do_parse
+
+    session.pause()
+    console.print(Panel(
+        "[bold]PAUSED[/bold]\n\n"
+        "Options:\n"
+        "  [cyan]d[/cyan] - Show definitions for words in this exercise\n"
+        "  [cyan]h[/cyan] - Show hint\n"
+        "  [cyan]s[/cyan] - Skip this exercise\n"
+        "  [cyan]q[/cyan] - Quit session\n"
+        "  [cyan]Enter[/cyan] - Resume",
+        title="Pause Menu",
+    ))
+
+    while True:
+        choice = console.input("[dim]Choice:[/dim] ").strip().lower()
+
+        if choice == "" or choice == "r":
+            session.resume()
+            console.print("[dim]Resumed[/dim]\n")
+            break
+        elif choice == "d":
+            # Show definitions for target words
+            for word in exercise.target_words[:5]:
+                valsi = index.lookup_lojban(word)
+                if valsi:
+                    gloss = ", ".join(valsi.glosswords[:3]) if valsi.glosswords else ""
+                    console.print(f"  [cyan]{word}[/cyan]: {gloss} - {valsi.definition[:60]}...")
+            console.print()
+        elif choice == "h":
+            if exercise.hint:
+                console.print(f"  [yellow]Hint:[/yellow] {exercise.hint}")
+            else:
+                console.print("  [dim]No hint available[/dim]")
+            console.print()
+        elif choice == "s":
+            session.resume()
+            raise KeyboardInterrupt("skip")  # Will be caught and re-raised
+        elif choice == "q":
+            session.resume()
+            raise KeyboardInterrupt("quit")
+
+
+def _show_session_summary(summary: dict, data):
+    """Show session summary with stats."""
+    console.print()
+    console.print(Panel(
+        f"[bold]Session Complete[/bold]\n\n"
+        f"Exercises: {summary['exercises_completed']}\n"
+        f"Correct: {summary['correct_count']} ({summary['accuracy']:.0%})\n"
+        f"Avg time: {summary['avg_response_time_ms'] / 1000:.1f}s\n"
+        f"Total time: {summary['total_time_ms'] / 60000:.1f} min",
+        title="Session Summary",
+    ))
+
+    # Show struggling words
+    struggling = data.get_struggling_words(min_attempts=2)
+    if struggling:
+        console.print("\n[yellow]Words to review:[/yellow]")
+        for stats in struggling[:5]:
+            console.print(f"  [cyan]{stats.word}[/cyan]: {stats.accuracy:.0%} accuracy, {stats.avg_response_time_ms / 1000:.1f}s avg")
+
+    # Suggest new tranche
+    suggested = data.suggest_new_tranche()
+    if suggested:
+        console.print(f"\n[green]Ready for new vocabulary![/green] Run: lojban practice unlock {suggested}")
+
+
+@practice.command("stats")
+def practice_stats():
+    """View your learning progress and statistics."""
+    from .exercises import ProgressTracker
+
+    tracker = ProgressTracker()
+    stats = tracker.get_stats_summary()
+    data = tracker.load()
+
+    if stats["total_exercises"] == 0:
+        console.print("[yellow]No practice data yet. Start with: lojban practice start[/yellow]")
+        return
+
+    # Overall stats
+    console.print(Panel(
+        f"[bold]Overall Progress[/bold]\n\n"
+        f"Total exercises: {stats['total_exercises']}\n"
+        f"Accuracy: {stats['overall_accuracy']:.0%}\n"
+        f"Time spent: {stats['total_time_minutes']:.0f} minutes\n"
+        f"Sessions: {stats['session_count']}\n"
+        f"First session: {stats['first_session'][:10] if stats['first_session'] else 'N/A'}\n"
+        f"Last session: {stats['last_session'][:10] if stats['last_session'] else 'N/A'}",
+        title="Statistics",
+    ))
+
+    # Vocabulary progress
+    console.print(Panel(
+        f"[bold]Vocabulary[/bold]\n\n"
+        f"Tranches unlocked: {stats['tranches_unlocked']}/{stats['tranches_total']}\n"
+        f"Words learned (≥80%): {stats['words_learned']}\n"
+        f"Words struggling: {stats['words_struggling']}\n"
+        f"Due for review: {stats['words_due_review']}",
+        title="Vocabulary Progress",
+    ))
+
+    # Struggling words
+    struggling = data.get_struggling_words()
+    if struggling:
+        console.print("\n[yellow bold]Words to focus on:[/yellow bold]")
+        table = Table(show_header=True)
+        table.add_column("Word", style="cyan")
+        table.add_column("Accuracy", justify="right")
+        table.add_column("Avg Time", justify="right")
+        table.add_column("Times Seen", justify="right")
+
+        for stats in struggling[:10]:
+            table.add_row(
+                stats.word,
+                f"{stats.accuracy:.0%}",
+                f"{stats.avg_response_time_ms / 1000:.1f}s",
+                str(stats.times_seen),
+            )
+        console.print(table)
+
+
+@practice.command("unlock")
+@click.argument("tranche_id", type=int)
+def practice_unlock(tranche_id: int):
+    """Unlock a new vocabulary tranche."""
+    from .exercises import ProgressTracker
+
+    tracker = ProgressTracker()
+    data = tracker.load()
+
+    # Find the tranche
+    target = None
+    for t in data.tranches:
+        if t.tranche_id == tranche_id:
+            target = t
+            break
+
+    if not target:
+        console.print(f"[red]Tranche {tranche_id} not found.[/red]")
+        return
+
+    if target.unlocked:
+        console.print(f"[yellow]Tranche {tranche_id} is already unlocked.[/yellow]")
+        return
+
+    # Check prerequisite (previous tranche should be mastered)
+    if tranche_id > 1:
+        prev = None
+        for t in data.tranches:
+            if t.tranche_id == tranche_id - 1:
+                prev = t
+                break
+
+        if prev and not prev.is_mastered(data.word_stats):
+            mastery = prev.mastery_level(data.word_stats)
+            console.print(f"[yellow]Previous tranche not yet mastered ({mastery:.0%}).[/yellow]")
+            console.print("Continue practicing to unlock this tranche automatically.")
+            return
+
+    # Unlock
+    tracker.unlock_tranche(tranche_id)
+    console.print(f"[green]✓ Unlocked Tranche {tranche_id}: {target.description}[/green]")
+    console.print(f"\nNew words: {', '.join(target.words[:10])}...")
+
+
+@practice.command("tranches")
+def practice_tranches():
+    """View vocabulary tranches and progress."""
+    from .exercises import ProgressTracker
+
+    tracker = ProgressTracker()
+    data = tracker.load()
+
+    if not data.tranches:
+        console.print("[yellow]No tranches initialized. Run: lojban practice start[/yellow]")
+        return
+
+    table = Table(title="Vocabulary Tranches", show_header=True)
+    table.add_column("#", style="cyan", justify="right")
+    table.add_column("Status", justify="center")
+    table.add_column("Description")
+    table.add_column("Words", justify="right")
+    table.add_column("Mastery", justify="right")
+
+    for t in data.tranches[:20]:  # Show first 20
+        if t.unlocked:
+            status = "[green]✓[/green]"
+            mastery = t.mastery_level(data.word_stats)
+            mastery_str = f"{mastery:.0%}"
+            if t.is_mastered(data.word_stats):
+                mastery_str = f"[green]{mastery_str}[/green]"
+        else:
+            status = "[dim]🔒[/dim]"
+            mastery_str = "-"
+
+        table.add_row(
+            str(t.tranche_id),
+            status,
+            t.description,
+            str(len(t.words)),
+            mastery_str,
+        )
+
+    console.print(table)
+
+    if len(data.tranches) > 20:
+        console.print(f"[dim]... and {len(data.tranches) - 20} more tranches[/dim]")
+
+    console.print("\n[dim]View tranche details: lojban practice tranche <id>[/dim]")
+
+
+@practice.command("tranche")
+@click.argument("tranche_id", type=int)
+def practice_tranche_detail(tranche_id: int):
+    """View detailed vocabulary for a specific tranche.
+
+    Shows all words in the tranche with their part of speech, gloss,
+    and your learning stats for each word.
+
+    Examples:
+        lojban practice tranche 1
+        lojban practice tranche 5
+    """
+    from .exercises import ProgressTracker
+
+    tracker = ProgressTracker()
+    data = tracker.load()
+
+    if not data.tranches:
+        console.print("[yellow]No tranches initialized. Run: lojban practice start[/yellow]")
+        return
+
+    # Find the tranche
+    target = None
+    for t in data.tranches:
+        if t.tranche_id == tranche_id:
+            target = t
+            break
+
+    if not target:
+        console.print(f"[red]Tranche {tranche_id} not found.[/red]")
+        console.print(f"[dim]Available tranches: 1-{len(data.tranches)}[/dim]")
+        return
+
+    index = get_index()
+
+    # Header
+    status = "[green]✓ Unlocked[/green]" if target.unlocked else "[dim]🔒 Locked[/dim]"
+    mastery = target.mastery_level(data.word_stats)
+
+    console.print(Panel(
+        f"[bold]Tranche {tranche_id}[/bold]: {target.description}\n"
+        f"Status: {status}\n"
+        f"Words: {len(target.words)} | Mastery: {mastery:.0%}",
+        title="Vocabulary Tranche",
+    ))
+
+    # Word table
+    table = Table(show_header=True)
+    table.add_column("Word", style="cyan bold")
+    table.add_column("Type", style="green")
+    table.add_column("Gloss", style="yellow")
+    table.add_column("Definition", max_width=40)
+    table.add_column("Seen", justify="right")
+    table.add_column("Acc", justify="right")
+
+    for word in target.words:
+        valsi = index.lookup_lojban(word)
+
+        if valsi:
+            word_type = valsi.word_type.name.lower()
+            gloss = ", ".join(valsi.glosswords[:3]) if valsi.glosswords else "-"
+            definition = valsi.definition[:40] + "..." if len(valsi.definition) > 40 else valsi.definition
+        else:
+            word_type = "-"
+            gloss = "-"
+            definition = "[dim](not in dictionary)[/dim]"
+
+        # Get learning stats
+        stats = data.word_stats.get(word)
+        if stats and stats.times_seen > 0:
+            seen_str = str(stats.times_seen)
+            acc_str = f"{stats.accuracy:.0%}"
+            if stats.is_struggling:
+                acc_str = f"[red]{acc_str}[/red]"
+            elif stats.accuracy >= 0.8:
+                acc_str = f"[green]{acc_str}[/green]"
+        else:
+            seen_str = "-"
+            acc_str = "-"
+
+        table.add_row(word, word_type, gloss, definition, seen_str, acc_str)
+
+    console.print(table)
+
+    # Navigation hint
+    console.print()
+    if tranche_id > 1:
+        console.print(f"[dim]← Previous: lojban practice tranche {tranche_id - 1}[/dim]")
+    if tranche_id < len(data.tranches):
+        console.print(f"[dim]→ Next: lojban practice tranche {tranche_id + 1}[/dim]")
 
 
 if __name__ == "__main__":
