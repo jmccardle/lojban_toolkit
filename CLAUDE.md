@@ -61,10 +61,12 @@ ruff format .
 - `classifier.py`: Pattern-based classification (GISMU/CMAVO/LUJVO/FUHIVLA/CMEVLA) using phonotactic rules
 - `decompose.py`: Lujvo (compound word) decomposition into rafsi chains, and Lojban text tokenization
 
-**parser/** - Simplified sentence parser (not full PEG)
-- `simple.py`: SimpleLojbanParser handles common patterns: bridi (x1 selbri x2 x3...), gadri phrases (lo/le + selbri), name phrases (la + cmevla), abstractors (nu/ka + bridi), tenses, tanru
-- Builds ParseNode trees with NodeType enum (TEXT, BRIDI, SELBRI, SUMTI, GADRI_PHRASE, NAME_PHRASE, CMEVLA, ABSTRACTION, etc.)
-- Key insight: `la` takes cmevla (names ending in consonants), while `lo`/`le` take selbri (brivla)
+**parser/** - Full PEG grammar parsing via camxes-py with clean ParseNode output
+- `parse_tree.py`: Data structures (ParseNode, ParseResult, NodeType enum)
+- `transform.py`: CamxesTransformer converts camxes-py nested lists to ParseNode trees
+- Uses forked camxes-py (v0.10.1) with Python 3.11+ / parsimonious 0.11 compatibility
+- Supports full Lojban grammar: quantifiers, connectives, relative clauses, complex tanru
+- Builds ParseNode trees with role assignment (x1, x2, x3...) and dictionary integration
 
 **corpus/** - Parallel text corpus
 - `tatoeba.py`: Loads Tatoeba TSV format (English↔Lojban sentence pairs) for example searches
@@ -109,10 +111,22 @@ The classifier uses phonotactic rules, not dictionary lookup:
 - FUHIVLA: loanwords with consonant clusters (e.g., "kompjuter")
 
 **Parser Structure:**
-- Recursive descent with explicit word list consumption: `(ParseNode, remaining_words)`
-- Handles elidable terminators (ku, kei, vau) but doesn't require them
-- Sumti role assignment (x1, x2, x3...) tracks place structure during bridi parsing
-- NAME_PHRASE vs GADRI_PHRASE distinction based on cmevla detection
+```python
+from lojban_toolkit.parser import parse, NodeType
+
+result = parse("mi klama lo zarci")
+if result.success:
+    for bridi in result.tree.children:
+        for child in bridi.children:
+            print(f"{child.role}: {child.text} ({child.node_type.name})")
+# x1: mi (SUMTI)
+# SELBRI: klama (SELBRI)
+# x2: lo zarci (GADRI_PHRASE)
+```
+- CamxesTransformer walks camxes-py nested lists, extracts structure
+- Assigns roles (x1, x2, x3...) based on position relative to selbri
+- ParseNode.find_all() and find_first() for tree traversal
+- result.raw contains original camxes output for advanced use
 
 ## Lojban-Specific Concepts
 
@@ -130,20 +144,22 @@ The classifier uses phonotactic rules, not dictionary lookup:
 
 **Selmaho** = grammatical class for cmavo (e.g., "LA" for name descriptors, "NU" for abstractors)
 
-## Parser Limitations
+## Parser Notes
 
-SimpleLojbanParser handles ~80% of common sentences but is NOT a full PEG implementation:
-- No support for: connectives (logical AND/OR), relative clauses, numbered places (fa/fe/fi), quantifiers, complex tanru chains
-- Tanru limited to 2-word compounds
-- No grammar checking or error recovery (returns ParseResult with warnings/errors)
-- For full grammar: see camxes-py (currently incompatible with Python 3.11+ due to parsimonious dependency issues)
+The parser uses camxes-py (forked) for full PEG grammar support:
+- Parses all valid Lojban including quantifiers, connectives, relative clauses
+- CamxesTransformer extracts key structures but doesn't expose all grammar detail
+- Empty/whitespace input parses as valid empty text (per camxes grammar)
+- First parse is slow (~10s) due to grammar loading; subsequent parses are fast
+- For raw camxes output access: `result.raw`
 
 ## Testing Notes
 
 - Tests use lojban-common system files, so `sudo apt install lojban-common` is required
 - Dictionary tests verify gismu.txt loading (expect ~1450 entries), cmavo lookup, rafsi→source mapping
 - Morphology tests check classification confidence thresholds, lujvo decomposition with y-hyphens
-- No parser tests yet (Phase 2 just completed)
+- Parser tests (43 tests): basic parsing, gadri/name phrases, pronouns, tenses, quantifiers, connectives, relative clauses, tanru, SE conversion, fragments
+- Parser tests take ~2.5 minutes due to grammar loading on first parse
 
 ## Future Phases (Roadmap Context)
 
@@ -157,6 +173,7 @@ SimpleLojbanParser handles ~80% of common sentences but is NOT a full PEG implem
 
 - All Lojban text is lowercase internally (split_words() lowercases)
 - Word classification uses phonotactic patterns, not dictionary presence
-- Parser methods return `(Optional[ParseNode], remaining_words)` tuple
+- `parse()` returns ParseResult with .success, .tree (ParseNode), .errors, .raw (camxes output)
+- ParseNode has .node_type, .text, .children, .role (for sumti), .word_info (from dictionary)
 - DictionaryIndex.lookup_english() uses simple Porter-lite stemming (not full NLP pipeline by default)
 - CLI uses Rich library for colored output; _print_tree() handles ParseNode visualization
