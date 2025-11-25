@@ -66,11 +66,16 @@ def get_engine(backend: Optional[TTSBackend] = None) -> TTSEngine:
     if backend == TTSBackend.PIPER:
         # Try to import piper engine
         try:
-            from .piper import PiperEngine
+            from .piper import PiperEngine, PIPER_AVAILABLE, PIPER_VOICE_MODEL_ENV
+            if not PIPER_AVAILABLE:
+                raise TTSUnavailableError(
+                    "Piper packages not installed. Install with: pip install piper-tts piper-phonemize"
+                )
             engine = PiperEngine()
             if not engine.is_available:
                 raise TTSUnavailableError(
-                    "Piper TTS not available. Install with: pip install piper-tts piper-phonemize"
+                    f"Piper voice model not found. Set {PIPER_VOICE_MODEL_ENV}:\n"
+                    f"  export {PIPER_VOICE_MODEL_ENV}=/path/to/model.onnx"
                 )
             return engine
         except ImportError:

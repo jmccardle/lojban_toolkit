@@ -47,8 +47,12 @@ class PiperEngine(TTSEngine):
     This produces higher quality audio than espeak-ng direct output.
 
     Configuration via environment variables:
-        LOJBAN_PIPER_VOICE: Path to ONNX voice model
+        LOJBAN_PIPER_VOICE: Path to ONNX voice model (required)
         LOJBAN_PIPER_CONFIG: Path to voice config JSON (optional, auto-detected)
+
+    Example:
+        export LOJBAN_PIPER_VOICE="/path/to/en_US-libritts_r-medium.onnx"
+        lojban say "coi" --backend piper
 
     Or configure in code:
         engine = PiperEngine(voice_model="/path/to/model.onnx")
@@ -129,8 +133,9 @@ class PiperEngine(TTSEngine):
         model_path = self._find_voice_model()
         if not model_path:
             raise TTSUnavailableError(
-                f"No Piper voice model found. Set {PIPER_VOICE_MODEL_ENV} environment variable "
-                "or place a .onnx model in ~/.local/share/piper/voices/"
+                f"Piper voice model not found. Set {PIPER_VOICE_MODEL_ENV} environment variable:\n"
+                f"  export {PIPER_VOICE_MODEL_ENV}=/path/to/model.onnx\n"
+                "Download models from: https://github.com/rhasspy/piper/releases"
             )
 
         # Find config file
