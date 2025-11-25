@@ -511,7 +511,9 @@ def practice():
               help="Number of exercises per session")
 @click.option("--review", "-r", is_flag=True,
               help="Focus on words due for review (spaced repetition)")
-def practice_start(exercise_type: str, difficulty: Optional[int], count: int, review: bool):
+@click.option("--speak", "-s", is_flag=True,
+              help="Read Lojban text aloud using TTS")
+def practice_start(exercise_type: str, difficulty: Optional[int], count: int, review: bool, speak: bool):
     """Start an interactive practice session.
 
     Features:
@@ -519,11 +521,13 @@ def practice_start(exercise_type: str, difficulty: Optional[int], count: int, re
     - Press 'p' during input to pause and see word definitions
     - Progress tracked in ~/.lojban_toolkit/progress.json
     - Spaced repetition for optimal learning
+    - TTS support with --speak flag
 
     Examples:
         lojban practice start
         lojban practice start --type fill-blank --difficulty 2
         lojban practice start --review  # Focus on due words
+        lojban practice start --speak   # Read Lojban aloud
     """
     from datetime import datetime
     import time
@@ -569,6 +573,17 @@ def practice_start(exercise_type: str, difficulty: Optional[int], count: int, re
     console.print("[dim]Loading exercises...[/dim]")
     generator = ExerciseGenerator.from_paths(corpus_path, index)
     checker = AnswerChecker(index)
+
+    # Initialize TTS if requested
+    tts_engine = None
+    if speak:
+        try:
+            from .tts import get_engine
+            tts_engine = get_engine()
+            console.print(f"[dim]TTS enabled ({tts_engine.backend.name.lower()})[/dim]")
+        except Exception as e:
+            console.print(f"[yellow]TTS unavailable: {e}[/yellow]")
+            speak = False
 
     # Initialize progress tracker
     tracker = ProgressTracker()
@@ -649,6 +664,10 @@ def practice_start(exercise_type: str, difficulty: Optional[int], count: int, re
                     console.print()
 
             console.print(Panel(exercise.prompt, title="Question"))
+
+            # Speak Lojban text if TTS enabled
+            if tts_engine and exercise.lojban_text:
+                tts_engine.speak(exercise.lojban_text, rate=0.9)
 
             # Get answer with timing
             session.start_exercise()
@@ -1018,6 +1037,65 @@ def practice_tranche_detail(tranche_id: int):
         console.print(f"[dim]← Previous: lojban practice tranche {tranche_id - 1}[/dim]")
     if tranche_id < len(data.tranches):
         console.print(f"[dim]→ Next: lojban practice tranche {tranche_id + 1}[/dim]")
+
+
+@main.command()
+@click.argument("text")
+@click.option("--output", "-o", type=click.Path(), default=None,
+              help="Save to WAV file instead of playing")
+@click.option("--rate", "-r", type=float, default=1.0,
+              help="Speech rate (0.5 = half speed, 2.0 = double)")
+@click.option("--backend", "-b", type=click.Choice(["auto", "espeak", "piper"]),
+              default="auto", help="TTS backend to use")
+def say(text: str, output: Optional[str], rate: float, backend: str):
+    """Speak Lojban text aloud or save to a WAV file.
+
+    Uses espeak-ng with the Lojban (jbo) voice by default.
+    Piper backend provides higher quality if installed.
+
+    Examples:
+        lojban say "mi klama lo zarci"
+        lojban say "coi" -o hello.wav
+        lojban say "xu do djica" --rate 0.8
+        lojban say "mi prami do" --backend piper
+    """
+    from .tts import get_engine, TTSBackend, TTSUnavailableError
+
+    # Map backend string to enum
+    backend_map = {
+        "auto": None,
+        "espeak": TTSBackend.ESPEAK,
+        "piper": TTSBackend.PIPER,
+    }
+    backend_enum = backend_map.get(backend)
+
+    try:
+        engine = get_engine(backend_enum)
+    except TTSUnavailableError as e:
+        console.print(f"[red]TTS unavailable:[/red] {e}")
+        sys.exit(1)
+
+    if output:
+        # Save to file
+        output_path = Path(output)
+        console.print(f"[dim]Saving to {output_path}...[/dim]")
+        result = engine.save(text, output_path, rate)
+
+        if result.success:
+            console.print(f"[green]✓[/green] Saved: {result.audio_file}")
+        else:
+            console.print(f"[red]✗ Error:[/red] {result.error}")
+            sys.exit(1)
+    else:
+        # Speak to audio output
+        console.print(f"[dim]Speaking ({engine.backend.name.lower()})...[/dim]")
+        result = engine.speak(text, rate)
+
+        if result.success:
+            console.print(f"[green]✓[/green] Done")
+        else:
+            console.print(f"[red]✗ Error:[/red] {result.error}")
+            sys.exit(1)
 
 
 if __name__ == "__main__":

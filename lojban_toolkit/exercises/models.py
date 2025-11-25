@@ -44,6 +44,9 @@ class Exercise:
     context_before: Optional[str] = None
     context_after: Optional[str] = None
 
+    # For TTS: Lojban text to speak aloud
+    lojban_text: Optional[str] = None
+
 
 @dataclass
 class ExerciseAttempt:

@@ -115,6 +115,7 @@ class ExerciseGenerator:
             hint=hint,
             source_pair_id=pair.lojban_id,
             target_words=words,
+            lojban_text=pair.lojban,  # For TTS
         )
 
     def generate_fill_blank(
@@ -189,6 +190,7 @@ class ExerciseGenerator:
                 blank_position=blank_pos,
                 context_before=context_before,
                 context_after=context_after,
+                lojban_text=pair.lojban,  # For TTS
             )
 
         return None
@@ -261,6 +263,7 @@ class ExerciseGenerator:
             correct_answers=correct_answers,
             hint=f"It's a {valsi.word_type.name.lower()}" if valsi.word_type else None,
             target_words=[target_word],
+            lojban_text=target_word,  # For TTS
         )
 
     def generate_word_order(
@@ -303,6 +306,7 @@ class ExerciseGenerator:
             hint=f"First word: {words[0]}" if words else None,
             source_pair_id=pair.lojban_id,
             target_words=words,
+            lojban_text=pair.lojban,  # For TTS (correct answer)
         )
 
     def generate_exercise(
