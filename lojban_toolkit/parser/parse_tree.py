@@ -20,6 +20,7 @@ Node Types:
 - NEGATION: Negation (na)
 - TERMINATOR: Elidable terminator (ku, kei, vau)
 - CMAVO: Structure word (catch-all)
+- INDICATOR: Attitudinal indicator (UI like .ui, .ei, e'a + CAI like pei, sai)
 """
 
 from dataclasses import dataclass, field
@@ -45,6 +46,7 @@ class NodeType(Enum):
     NEGATION = auto()       # na negation
     TERMINATOR = auto()     # Elidable terminator
     CMAVO = auto()          # Structure word
+    INDICATOR = auto()      # Attitudinal indicator (UI/CAI)
 
 
 @dataclass

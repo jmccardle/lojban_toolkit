@@ -52,6 +52,9 @@ class CamxesTransformer:
         # Quantifiers
         "PA": NodeType.QUANTIFIER,
         "ROI": NodeType.QUANTIFIER,
+        # Indicators (attitudinals)
+        "UI": NodeType.INDICATOR,
+        "CAI": NodeType.INDICATOR,
     }
 
     # These selmaho contain the actual text
@@ -59,6 +62,7 @@ class CamxesTransformer:
         "KOhA", "BRIVLA", "CMEVLA", "PA", "PU", "NU", "NA",
         "LE", "LA", "A", "JA", "GIhA", "NOI", "GOI", "CU",
         "KU", "KEI", "VAU", "SE", "FA", "ZAhO", "ZI", "ROI",
+        "UI", "CAI",  # Attitudinal indicators
     }
 
     def __init__(self, index: Optional[DictionaryIndex] = None):
@@ -74,6 +78,11 @@ class CamxesTransformer:
         sentences = self._find_sentences(camxes_output)
 
         children = []
+
+        # Extract any leading indicators (before first sentence)
+        leading_indicators = self._extract_indicators(camxes_output)
+        children.extend(leading_indicators)
+
         for sentence in sentences:
             bridi = self._transform_sentence(sentence)
             if bridi:
@@ -345,6 +354,180 @@ class CamxesTransformer:
 
         return ParseNode(NodeType.ABSTRACTION, text, children)
 
+    def _extract_indicators(self, node: list) -> list[ParseNode]:
+        """Extract attitudinal indicators (UI/CAI) from parse tree.
+
+        Indicators can appear at the start of a sentence or after any word.
+        They consist of UI (base attitudinal like .ui, e'a) optionally
+        followed by CAI (intensity/question like pei, sai).
+
+        Returns:
+            List of INDICATOR ParseNodes, each containing the full indicator
+            (e.g., "e'apei" becomes one node with children for e'a and pei)
+        """
+        results = []
+        indicators_nodes = self._find_all_nodes(node, "indicators")
+
+        for indicators_node in indicators_nodes:
+            # Only get direct child indicator nodes, not nested ones
+            # Structure: ["indicators", [["indicator", ...], ["indicator", ...]]]
+            indicator_nodes = self._find_direct_indicators(indicators_node)
+            for ind_node in indicator_nodes:
+                indicator = self._transform_indicator(ind_node)
+                if indicator:
+                    results.append(indicator)
+
+        return results
+
+    def _find_direct_indicators(self, indicators_node: list) -> list[list]:
+        """Find direct indicator children of an indicators node.
+
+        Only gets immediate children, not nested indicators inside post_clause.
+        """
+        results = []
+        if not isinstance(indicators_node, list) or len(indicators_node) < 2:
+            return results
+
+        # Structure: ["indicators", [["indicator", ...], ["indicator", ...]]]
+        if indicators_node[0] != "indicators":
+            return results
+
+        inner = indicators_node[1]
+        if isinstance(inner, list):
+            for child in inner:
+                if isinstance(child, list) and child and child[0] == "indicator":
+                    results.append(child)
+
+        return results
+
+    def _transform_indicator(self, node: list) -> Optional[ParseNode]:
+        """Transform a single indicator node (UI + optional CAI).
+
+        Returns None if the indicator only has CAI (no UI), since those
+        are suffixes already handled by the parent UI indicator.
+        """
+        if not isinstance(node, list):
+            return None
+
+        children = []
+        full_text_parts = []
+
+        # Find UI (base attitudinal) - only in direct UI_clause, not nested
+        ui = self._find_direct_terminal(node, "UI")
+        if ui:
+            full_text_parts.append(ui)
+            word_info = None
+            if self.index:
+                valsi = self.index.lookup_lojban(ui)
+                if valsi:
+                    word_info = {
+                        "definition": valsi.definition[:100],
+                        "gloss": valsi.glosswords[:3] if valsi.glosswords else []
+                    }
+            children.append(ParseNode(NodeType.CMAVO, ui, selmaho="UI", word_info=word_info))
+
+        # Find CAI (intensity/question modifier) - only in direct CAI_clause
+        # or in direct post_clause, not deeply nested
+        cai = self._find_direct_terminal(node, "CAI")
+        if cai:
+            full_text_parts.append(cai)
+            word_info = None
+            if self.index:
+                valsi = self.index.lookup_lojban(cai)
+                if valsi:
+                    word_info = {
+                        "definition": valsi.definition[:100],
+                        "gloss": valsi.glosswords[:3] if valsi.glosswords else []
+                    }
+            children.append(ParseNode(NodeType.CMAVO, cai, selmaho="CAI", word_info=word_info))
+
+        # Skip indicators that only have CAI (no UI) - they are suffixes
+        # already handled by the parent UI indicator
+        if not ui:
+            return None
+
+        if not children:
+            return None
+
+        full_text = "".join(full_text_parts)  # e'a + pei -> e'apei
+        return ParseNode(NodeType.INDICATOR, full_text, children)
+
+    def _find_direct_terminal(self, indicator_node: list, selmaho: str) -> Optional[str]:
+        """Find terminal text for UI/CAI at the direct level of an indicator.
+
+        For UI: only looks at direct UI_clause (not nested)
+        For CAI: looks at direct CAI_clause AND first indicator in post_clause
+                 (for UI+CAI compounds like e'apei where pei is the suffix)
+        """
+        if not isinstance(indicator_node, list) or len(indicator_node) < 2:
+            return None
+
+        # indicator_node structure: ["indicator", [content...]]
+        if indicator_node[0] != "indicator":
+            # Try to find indicator within
+            ind = self._find_node(indicator_node, "indicator")
+            if ind:
+                indicator_node = ind
+            else:
+                return None
+
+        # For UI: only look in direct UI_clause (not nested)
+        if selmaho == "UI":
+            return self._find_terminal_no_nested(indicator_node, selmaho)
+
+        # For CAI: look in direct CAI_clause OR in first indicator of post_clause
+        if selmaho == "CAI":
+            # First try direct CAI_clause
+            result = self._find_terminal_no_nested(indicator_node, selmaho)
+            if result:
+                return result
+
+            # Then look in post_clause -> indicators -> first indicator
+            post_clause = self._find_node(indicator_node, "post_clause")
+            if post_clause:
+                nested_indicators = self._find_node(post_clause, "indicators")
+                if nested_indicators:
+                    # Get first indicator in nested indicators
+                    first_ind = self._find_direct_indicators(nested_indicators)
+                    if first_ind:
+                        # Look for CAI in that first indicator (direct only)
+                        return self._find_terminal_no_nested(first_ind[0], selmaho)
+
+        return None
+
+    def _find_terminal_no_nested(self, node: list, selmaho: str) -> Optional[str]:
+        """Find terminal for selmaho without recursing into nested 'indicators'."""
+        if not isinstance(node, list) or not node:
+            return None
+
+        # Check if this is the terminal: [selmaho, text]
+        if isinstance(node[0], str) and node[0] == selmaho:
+            if len(node) >= 2:
+                if isinstance(node[1], str):
+                    return node[1]
+                elif isinstance(node[1], list) and len(node[1]) >= 2:
+                    return self._find_terminal_no_nested(node[1], selmaho)
+
+        # Check for clause wrapper: [selmaho_clause, [...]]
+        if isinstance(node[0], str) and node[0] == f"{selmaho}_clause":
+            for child in node[1:]:
+                if isinstance(child, list):
+                    result = self._find_terminal_no_nested(child, selmaho)
+                    if result:
+                        return result
+
+        # Recurse into children, but STOP at nested 'indicators' and 'post_clause'
+        for child in node:
+            if isinstance(child, list):
+                # Don't recurse into nested indicators or post_clause
+                if child and child[0] in ("indicators", "post_clause"):
+                    continue
+                result = self._find_terminal_no_nested(child, selmaho)
+                if result:
+                    return result
+
+        return None
+
     def _extract_sumti_from_terms(self, terms_node: list) -> list[ParseNode]:
         """Extract all sumti from a terms node."""
         results = []
@@ -494,6 +677,7 @@ class CamxesTransformer:
         "faho_clause", "tag", "time", "stag", "subsentence",
         "fragment", "prenex", "free", "ek", "jek", "gihek",
         "joik", "interval", "operator",
+        "indicators", "indicator", "post_clause",  # Attitudinal indicator rules
     }
 
     def _is_rule_name(self, s: str) -> bool:
