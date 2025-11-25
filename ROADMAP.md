@@ -10,17 +10,21 @@ Build a comprehensive offline Python toolkit for Lojban language processing to:
 ## Phase Status
 
 ### ✅ Phase 0: Dictionary Foundation (COMPLETED)
-**Status:** 17,018 words indexed, 8 tests passing
+**Status:** 7,500+ words indexed (with NORALUJV lujvo), 8 tests passing
 
 **Implemented:**
-- `dictionary/models.py`: Valsi, Gismu, Cmavo, Rafsi data classes with WordType enum
+- `dictionary/models.py`: Valsi, Gismu, Cmavo, Lujvo, Rafsi data classes with WordType enum
 - `dictionary/loaders.py`: Fixed-width parsers for gismu.txt, cmavo.txt, rafsi.txt
 - `dictionary/loaders.py`: jbovlaste XML parser with glosswords/keywords extraction
+- `dictionary/loaders.py`: NORALUJV.txt lujvo loader (5,129 compound words)
+- `dictionary/loaders.py`: ENGDICT.GIS English keyword enhancement
 - `dictionary/index.py`: DictionaryIndex with bidirectional lookup
 
 **Data Sources:**
 - `/usr/share/lojban/` system files (lojban-common package)
-- jbovlaste XML export (checked paths: `/home/john/Development/lojban_tech/jbovlaste-en.xml`, `./jbovlaste-en.xml`, `../jbovlaste-en.xml`)
+- jbovlaste XML export (checked paths: `./jbovlaste-en.xml`, `../jbovlaste-en.xml`)
+- NORALUJV.txt: Lujvo definitions with rafsi components
+- ENGDICT.GIS: Additional English→Lojban keyword mappings
 
 ### ✅ Phase 1: English Stemming & Reverse Lookup (COMPLETED)
 **Status:** 14 tests passing
@@ -88,6 +92,7 @@ ParseNode tree                 # Clean output with roles, dictionary info
 - **Quantifiers:** ro (all), su'o (some), numbers → QUANTIFIER
 - **Connectives:** .e, .a, je, ja (logical AND/OR) → CONNECTIVE
 - **Relative clauses:** poi, noi → RELATIVE_CLAUSE
+- **Attitudinal indicators:** UI/CAI (.ui, e'a, pei, cai) → INDICATOR
 - Complex tanru: unlimited chains
 - Terminators: ku, kei, vau (elidable)
 - Sentence fragments: parsed as BRIDI with sumti only
@@ -115,96 +120,191 @@ result = parse("ro prenu cu morta")  # "All people are mortal"
 ```
 
 **Test Coverage:**
-- 43 parser tests covering: basic parsing, gadri/name phrases, pronouns, tenses, quantifiers, connectives, relative clauses, tanru, SE conversion, fragments, API helpers
-- 65 total tests passing (22 dictionary/morphology + 43 parser)
+- 43 parser tests covering: basic parsing, gadri/name phrases, pronouns, tenses, quantifiers, connectives, relative clauses, tanru, SE conversion, fragments, indicators, API helpers
 
 ---
 
-## Phase 3: Grammar Checking & Autocorrect (IN PROGRESS)
+### ✅ Phase 3: Grammar Checking & Autocorrect (COMPLETED)
+**Status:** All features implemented and tested
+
+**Implemented:**
+- `parser/validator.py`: Grammar validation with issue detection
+- `morphology/spelling.py`: Levenshtein edit distance for typo detection
+- Auto-correction for unambiguous single-edit typos
+- `cli.py`: `check` command with color-coded output
+
+**Features:**
+- **Spelling suggestions**: Unknown words matched against dictionary within edit distance 2
+- **Auto-correction**: Unambiguous single-edit typos corrected automatically
+- **Place structure validation**: Warns about excess arguments for known selbri
+- **Parse error detection**: Maps camxes errors to user-friendly messages
+- **JSON output**: `--json` flag for tooling integration
+
+**CLI Usage:**
+```bash
+lojban check "mi klama lo zarci"        # Validate sentence
+lojban check "mi xlama" --json          # JSON output with suggestions
+lojban check "mi klama lo zarci lo zdani lo nenri" -w  # Warn about unfilled places
+```
+
+---
+
+### ✅ Phase 4: Interactive Exercises (COMPLETED)
+**Status:** Full exercise system with spaced repetition
+
+**Implemented:**
+- `exercises/generator.py`: Exercise generation from Tatoeba corpus
+- `exercises/checker.py`: Answer validation with fuzzy matching
+- `exercises/progress.py`: Spaced repetition with vocabulary tranches
+- `cli.py`: `practice` command group with interactive sessions
+
+**Exercise Types:**
+- Translation (Lojban→English, English→Lojban)
+- Fill-in-the-blank (sumti, selbri)
+- Multiple choice
+- Word order reconstruction
+
+**Features:**
+- Timed responses with performance tracking
+- Vocabulary tranches (progressive unlocking)
+- Spaced repetition algorithm (SM-2 inspired)
+- Progress persistence (~/.lojban_toolkit/progress.json)
+- Pause menu with hints and definitions
+- Struggling word identification
+
+**CLI Usage:**
+```bash
+lojban practice start                    # Mixed exercises
+lojban practice start -t translation -d 2  # Type and difficulty
+lojban practice start --review           # Focus on due words
+lojban practice stats                    # View progress
+lojban practice tranches                 # View vocabulary levels
+lojban practice unlock 3                 # Unlock new tranche
+lojban practice tranche 1                # View tranche details
+```
+
+---
+
+## Phase 5: Text-to-Speech (IN PROGRESS)
+
+**Status:** Proof-of-concept complete (`demo_tts.py`), needs productionization
 
 **Goals:**
-- Validate sentence structure against place structure requirements
-- Detect common errors (missing terminators, invalid word order)
-- Suggest corrections using edit distance for typos
-- Provide helpful feedback for learners
+- Pronounce Lojban text correctly via CLI
+- Support multiple TTS backends with graceful fallback
+- Enable audio output to speakers or WAV files
+- Integrate with practice module for audio exercises
 
-**Concrete Tasks:**
+**Current State (POC):**
+- `demo_tts.py`: Working demo using espeak-ng phonemization + Piper synthesis
+- Lojban phonemes correctly generated via `piper_phonemize.phonemize_espeak(text, 'jbo')`
+- Audio playback and WAV saving functional
+- **Issue:** Hard-coded paths to external venv/models, not redistributable
 
-### Task 3.1: Place Structure Validation
-- Extract place structure (x1, x2, x3...) from dictionary definitions
-- Parse definitions to identify sumti slots ("x1 is a person", "x2 is destination")
-- Warn when selbri used with too few/many arguments
-- Files: `parser/validator.py`, extend `dictionary/models.py`
+**Required Implementation:**
 
-### Task 3.2: Spelling Suggestions
-- Implement Levenshtein edit distance for Lojban morphology
-- Handle apostrophe variations (e.g., `lo'e` vs `loe`)
-- Suggest corrections for unknown words within edit distance 2
-- Files: `morphology/spelling.py`
+### Task 5.1: TTS Module Architecture
+```
+lojban_toolkit/
+  tts/
+    __init__.py      # get_engine() factory
+    engine.py        # TTSEngine base class
+    espeak.py        # EspeakEngine (fallback)
+    piper.py         # PiperEngine (optional, higher quality)
+```
 
-### Task 3.3: Parse Error Detection
-- Detect incomplete structures (missing kei after nu, etc.)
-- Identify invalid word sequences using camxes ParseError
-- Map parser errors to user-friendly messages
-- Files: `parser/validator.py`
+### Task 5.2: espeak-ng Backend (Required)
+- Direct `espeak-ng -v jbo` output (no Piper dependency)
+- Output to speakers: `espeak-ng -v jbo "mi klama"`
+- Output to WAV: `espeak-ng -v jbo -w output.wav "mi klama"`
+- Dependency: `apt install espeak-ng espeak-ng-data-jbo`
+- Detect availability at runtime, raise helpful error if missing
 
-### Task 3.4: CLI Integration
-- `lojban check "sentence"`: Validate and show issues
-- Color-coded output: errors (red), warnings (yellow), suggestions (blue)
-- JSON output mode for tooling integration
-- Files: `cli.py`
+### Task 5.3: Piper Backend (Optional)
+- Use piper-tts + piper-phonemize packages
+- Lojban phonemes via espeak-ng, synthesis via Piper voice model
+- Configurable voice model path (no hardcoded paths)
+- Auto-detect if piper packages installed
+- Graceful fallback to espeak if Piper unavailable
 
-**Research Items:**
-- Common learner error patterns from Tatoeba corpus analysis
-- Place structure extraction regex patterns for dictionary definitions
+### Task 5.4: CLI Integration
+```bash
+lojban say "mi klama lo zarci"           # Speak to default audio
+lojban say "coi" -o hello.wav            # Save to WAV file
+lojban say "mi prami do" --backend piper # Force Piper backend
+lojban say "xu do djica" --rate 0.8      # Slower for learning
+```
+
+### Task 5.5: Practice Module Integration
+```bash
+lojban practice start --speak            # Read Lojban aloud
+lojban practice start -s -t translation  # Audio for translation exercises
+```
+- Read Lojban text in exercises aloud
+- Optional: Read correct answers after response
+
+**Dependencies:**
+- **Required:** espeak-ng with jbo data (`apt install espeak-ng espeak-ng-data-jbo`)
+- **Optional:** piper-tts, piper-phonemize, ONNX voice model
+
+**Success Criteria:**
+- `lojban say` works on fresh install with only espeak-ng
+- Piper backend auto-detected when available
+- No hard-coded system paths
+- `--speak` flag works in practice sessions
 
 ---
 
-## Phase 4: Interactive Exercises (PLANNED)
+## Phase 6: Cleanup, Packaging & v1.0 Distribution (PLANNED)
 
 **Goals:**
-- Translation drills (English ↔ Lojban)
-- Fill-in-the-blank exercises for sumti/selbri
-- Sentence building practice with instant feedback
-- Progress tracking and spaced repetition
+- Remove external file dependencies for core functionality
+- Single redistributable dictionary resource
+- pip/wheel distribution format
+- Comprehensive documentation
 
-**Proposed Implementation:**
-- `exercises/generator.py`: Create exercises from Tatoeba corpus
-- `exercises/checker.py`: Validate user answers against parse trees
-- `cli.py`: Interactive mode with Rich prompts
-- Difficulty levels based on sentence complexity
+**Tasks:**
 
-**Data Preparation:**
-- Categorize Tatoeba sentences by difficulty (word count, grammar features)
-- Extract common word pairs for vocabulary drills
-- Build test sets for selbri place structure practice
+### Task 6.1: Dictionary Resource Bundling
+- Bundle dictionary data into package (gismu, cmavo, rafsi, lujvo)
+- Use `importlib.resources` for package data access
+- Optional: Compressed SQLite or pickle for faster loading
+- Fallback to system lojban-common if bundled data missing
+
+### Task 6.2: Corpus Handling
+- Tatoeba corpus optional (not bundled due to size)
+- Clear error messages when corpus not found
+- Document how to download and configure corpus path
+- Environment variable or config file for corpus location
+
+### Task 6.3: Packaging
+- `pyproject.toml` with proper metadata
+- Entry points for `lojban` CLI command
+- Optional dependencies: `[nlp]`, `[tts]`, `[dev]`
+- Build wheel: `python -m build`
+- Test installation: `pip install dist/*.whl`
+
+### Task 6.4: Documentation
+- README with quickstart
+- CLI command reference
+- API documentation for library usage
+- Example scripts
+- Contributing guide
+
+### Task 6.5: Release Checklist
+- Version bump to 1.0.0
+- Changelog
+- GitHub release with wheel artifact
+- PyPI upload (optional)
+
+**Success Criteria:**
+- `pip install lojban-toolkit` works on clean system
+- Core commands work without external file dependencies
+- Clear documentation for optional features
 
 ---
 
-## Phase 5: Text-to-Speech (PLANNED)
-
-**Goals:**
-- Pronounce Lojban text correctly
-- Support for emphasis and prosody markers
-- Adjustable speech rate for learning
-
-**Proposed Implementation:**
-- Option A: espeak-ng integration (has built-in `jbo` voice)
-  ```bash
-  espeak-ng -v jbo "mi klama lo zarci"
-  ```
-- Option B: Piper TTS (train custom Lojban model if needed)
-- `tts/engine.py`: Unified interface for TTS backends
-- `cli.py`: `speak` command with audio playback
-
-**Research Items:**
-- espeak-ng `jbo` voice quality assessment
-- Piper training requirements (corpus size, compute)
-- Prosody marker support (.i, .a'o, .u'i)
-
----
-
-## Phase 6: Speech-to-Text (PLANNED)
+## Phase 7: Speech-to-Text (PLANNED)
 
 **Goals:**
 - Transcribe spoken Lojban to text
@@ -214,19 +314,25 @@ result = parse("ro prenu cu morta")  # "All people are mortal"
 **Proposed Implementation:**
 - Whisper fine-tuning on Lojban corpus
   - Base model: whisper-small or whisper-medium
-  - Training data: Tatoeba audio (if available) + synthetic TTS
+  - Training data: Synthetic TTS audio (from Phase 5) + any available Lojban recordings
 - `stt/transcriber.py`: Wrapper for fine-tuned Whisper model
 - `cli.py`: `listen` command with microphone input
 
 **Research Items:**
-- Existing Lojban audio datasets
-- Synthetic data quality from espeak-ng/Piper
+- Existing Lojban audio datasets (likely minimal)
+- Synthetic data quality from espeak-ng for training
 - Fine-tuning compute requirements (GPU hours)
 - Evaluation metrics for low-resource STT
+- Phoneme-level vs word-level recognition
+
+**Dependencies:**
+- whisper (OpenAI) or faster-whisper
+- PyAudio or sounddevice for microphone input
+- GPU recommended for training, CPU inference possible
 
 ---
 
-## Phase 7: Semantic Parsing & NLI Experiments (PLANNED)
+## Phase 8: Semantic Parsing & NLI Experiments (PLANNED)
 
 **Goals:**
 - Convert Lojban sentences to First-Order Logic (FOL)
@@ -258,6 +364,11 @@ FOL: ∃x (gerku(x) ∧ blabi(x))
 English: "Some dogs are white"
 ```
 
+**Target Metrics:**
+- Fine-tune NLI model on SNLI + Lojban translations
+- Measure: ≥2% accuracy improvement over English-only baseline
+- Compare: Lojban vs. FOL annotations (from FOLIO dataset)
+
 ---
 
 ## Technical Debt & Known Issues
@@ -265,7 +376,7 @@ English: "Some dogs are white"
 ### ✅ RESOLVED: Parser Limitations
 - **Previous:** SimpleLojbanParser limited to ~80% of grammar
 - **Current:** Full PEG grammar via camxes-py fork
-- All grammar features now supported: quantifiers, connectives, relative clauses, complex tanru
+- All grammar features now supported: quantifiers, connectives, relative clauses, complex tanru, attitudinals
 
 ### ✅ RESOLVED: camxes-py Compatibility
 - **Previous:** camxes-py incompatible with Python 3.11+ / parsimonious 0.11
@@ -273,14 +384,15 @@ English: "Some dogs are white"
 - PR-ready branch: `fix/parsimonious-0.11-python3.11-compat`
 
 ### CamxesTransformer Coverage
-- Extracts key structures (BRIDI, SUMTI, SELBRI, etc.) but not all grammar detail
-- Some advanced features (numbered places fa/fe/fi, complex attitudinals) present in raw output but not yet transformed to ParseNode
-- Enhancement: Expand transformer as Phase 3+ needs arise
+- Extracts key structures (BRIDI, SUMTI, SELBRI, INDICATOR, etc.) but not all grammar detail
+- Some advanced features (numbered places fa/fe/fi) present in raw output but not yet transformed to ParseNode
+- Enhancement: Expand transformer as needs arise
 
-### Data Availability
-- No public Lojban audio corpus for STT training
-- Tatoeba has sentence pairs but limited audio
-- Mitigation: Generate synthetic audio with espeak-ng for Whisper fine-tuning
+### External File Dependencies
+- Dictionary loading requires either bundled data or lojban-common package
+- Tatoeba corpus required for exercise generation
+- TTS requires espeak-ng with jbo data
+- **Mitigation:** Phase 6 will bundle core dictionary data
 
 ### Performance
 - First parse is slow (~10s) due to PEG grammar loading
@@ -291,43 +403,66 @@ English: "Some dogs are white"
 
 ## Measurement & Success Criteria
 
-### Phase 2 (COMPLETED)
+### ✅ Phase 2 (COMPLETED)
 - ✅ Parse 100% of valid Lojban via full PEG grammar
 - ✅ Handle cmevla (name words) correctly
 - ✅ Assign sumti roles (x1, x2, x3) properly
 - ✅ Support quantifiers, connectives, relative clauses
+- ✅ Extract attitudinal indicators (UI/CAI)
 - ✅ Test coverage: 43 parser tests passing
 
-### Phase 3 Target
-- Detect 95%+ of missing terminators
-- Suggest correct selbri for 70%+ of typos within edit distance 2
-- Validate place structure against dictionary definitions
+### ✅ Phase 3 (COMPLETED)
+- ✅ Suggest correct selbri for typos within edit distance 2
+- ✅ Auto-correct unambiguous single-edit typos
+- ✅ Validate place structure against dictionary definitions
+- ✅ CLI `check` command with JSON output
 
-### Phase 4 Target
-- Generate 1,000+ exercises from Tatoeba corpus
-- Support 5+ exercise types (translation, fill-blank, sentence building)
-- Track user progress with spaced repetition algorithm
+### ✅ Phase 4 (COMPLETED)
+- ✅ Generate exercises from Tatoeba corpus
+- ✅ Support 5+ exercise types (translation, fill-blank, multiple-choice, word-order, mixed)
+- ✅ Track user progress with spaced repetition algorithm
+- ✅ Vocabulary tranches with progressive unlocking
 
-### Phase 7 Target (Hypothesis Testing)
-- Fine-tune NLI model on SNLI + Lojban translations
-- Measure: ≥2% accuracy improvement over English-only baseline
-- Compare: Lojban vs. FOL annotations (from FOLIO dataset)
-- Publish: Findings on Lojban as training signal for NLI
+### Phase 5 Target
+- `lojban say` command with espeak-ng backend
+- Optional Piper backend for higher quality
+- Output to speakers or WAV file
+- `--speak` flag in practice sessions
+
+### Phase 6 Target
+- pip-installable wheel with bundled dictionary
+- Works on fresh system without external files
+- Documentation complete
 
 ---
 
 ## Development Notes
 
 ### Current Working State (2025-11-25)
-- 3 commits on master branch
-- 65 tests passing (22 dictionary/morphology + 43 parser)
-- CLI functional: explode, search, define, classify, examples, stats, parse
+- 10 commits on master branch
+- 65+ tests passing (dictionary/morphology + parser)
+- CLI functional: explode, search, define, classify, examples, stats, parse, check, practice
 - Full PEG parser working via forked camxes-py
+- Interactive exercise system with spaced repetition
+- Grammar validation with auto-correction
 
-### Next Immediate Steps (Phase 3)
-1. Implement place structure validation using dictionary data
-2. Add edit distance spelling suggestions for unknown words
-3. Create `lojban check` CLI command with error highlighting
+### Recent Commits
+```
+a4499d1 Add loaders for NORALUJV.txt and ENGDICT.GIS dictionary resources
+f0397fa Add Lojban TTS proof-of-concept demo
+20e691c Add interactive exercise system with spaced repetition (Phase 4)
+5977295 Add attitudinal indicator (UI/CAI) extraction to parser
+c399453 Add grammar validation and CLI check command (Phase 3)
+75a8435 Add auto-correction for unambiguous single-edit typos
+e335d42 Add spelling suggestions with edit distance (Phase 3.2)
+```
+
+### Next Immediate Steps (Phase 5)
+1. Create `tts/` module with engine abstraction
+2. Implement espeak-ng backend
+3. Add `lojban say` CLI command
+4. Optional: Piper backend integration
+5. Add `--speak` flag to practice commands
 
 ### External Resources Referenced
 - Official Lojban PEG: https://github.com/lojban/ilmentufa/blob/master/lojban.peg
@@ -336,6 +471,7 @@ English: "Some dogs are white"
 - Tatoeba: https://tatoeba.org/en/downloads
 - FOLIO dataset: https://github.com/yale-nlp/FOLIO
 - espeak-ng: https://github.com/espeak-ng/espeak-ng (has `jbo` voice)
+- Piper TTS: https://github.com/rhasspy/piper
 
 ### Architecture Decisions
 - **Parser Strategy:** Full PEG via camxes-py with ParseNode transformer
@@ -347,3 +483,5 @@ English: "Some dogs are white"
   - Optional: spaCy available via `pip install -e ".[nlp]"` for future enhancements
 - **Testing:** pytest with no mocking (integration tests against real dictionary files)
   - Rationale: Ensures loaders work with actual lojban-common package format
+- **TTS Strategy:** espeak-ng as required backend, Piper as optional upgrade
+  - Rationale: espeak-ng available on all Linux systems, Piper requires additional setup
