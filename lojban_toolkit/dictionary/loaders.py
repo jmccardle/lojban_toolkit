@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Iterator
 
-from .models import Gismu, Cmavo, Valsi, Rafsi, WordType, PlaceStructure
+from .models import Gismu, Cmavo, Valsi, Rafsi, Lujvo, WordType, PlaceStructure
 
 
 # Default paths for lojban-common package
@@ -245,3 +245,117 @@ def _map_word_type(type_str: str) -> WordType:
         "cmene": WordType.CMEVLA,
     }
     return type_map.get(type_str.lower(), WordType.UNKNOWN)
+
+
+def load_noralujv(path: Path) -> list[Lujvo]:
+    """Load lujvo definitions from NORALUJV.txt.
+
+    Format (HTML-wrapped, one entry per line):
+    lujvo_word                     rafsi1+rafsi2:  gloss:   place_structure
+
+    Example:
+    ba'urnoi   bacru+notci:  spoken message:   x1 = notci1 (message) = bacru2...
+
+    Args:
+        path: Path to NORALUJV.txt file
+
+    Returns:
+        List of Lujvo objects with definitions and component rafsi
+    """
+    lujvo_list = []
+
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            # Skip HTML tags and empty lines
+            line = line.strip()
+            if not line or line.startswith("<") or line.startswith("</"):
+                continue
+
+            # Parse the line: word   rafsi+rafsi:  gloss:   places
+            # Word is at the start, followed by spaces
+            match = re.match(
+                r"^([a-z']+)\s+([a-z+]+):\s*(.+?):\s*(.*)$",
+                line,
+                re.IGNORECASE
+            )
+
+            if not match:
+                continue
+
+            word = match.group(1).strip()
+            rafsi_str = match.group(2).strip()
+            gloss = match.group(3).strip()
+            places_str = match.group(4).strip()
+
+            # Parse rafsi components (separated by +)
+            components = [r.strip() for r in rafsi_str.split("+") if r.strip()]
+
+            # Extract glosswords from the gloss (may have semicolons for alternatives)
+            glosswords = [g.strip() for g in re.split(r'[;,]', gloss) if g.strip()]
+            # Filter out long explanatory phrases
+            glosswords = [g for g in glosswords if len(g.split()) <= 4]
+
+            # Build definition from gloss and place structure
+            definition = f"{gloss}"
+            if places_str:
+                definition = f"{gloss}. {places_str}"
+
+            # Create Lujvo object
+            lujvo = Lujvo(
+                word=word,
+                word_type=WordType.LUJVO,
+                definition=definition,
+                glosswords=glosswords[:5],  # Limit to 5 glosswords
+                keywords=glosswords[:5],
+                components=components,
+                tanru=rafsi_str,  # Store the rafsi chain as tanru
+            )
+            lujvo_list.append(lujvo)
+
+    return lujvo_list
+
+
+def load_engdict(path: Path) -> Iterator[tuple[str, list[str]]]:
+    """Load English→Lojban keyword mappings from ENGDICT.GIS.
+
+    Yields tuples of (lojban_word, [english_keywords])
+
+    This is used to enhance existing dictionary entries with additional
+    English keywords for reverse lookup.
+
+    Format:
+    * lines: *english, definition /:/ notes /=/ gismu (rafsi)
+    & lines: &english,   place_info   of gismu
+    """
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+
+            # Parse * lines (gismu list derived)
+            if line.startswith("*"):
+                # Format: *english, definition /:/ /=/ gismu (rafsi)
+                # Extract the Lojban word from after /=/
+                match = re.search(r'/=/\s*(\w+)', line)
+                if match:
+                    lojban_word = match.group(1)
+                    # Extract English keyword (between * and first comma or /:/)
+                    eng_match = re.match(r'\*([^,/:]+)', line)
+                    if eng_match:
+                        english = eng_match.group(1).strip()
+                        yield (lojban_word, [english])
+
+            # Parse & lines (place keywords)
+            elif line.startswith("&"):
+                # Format: &english,   place_info   of gismu
+                match = re.search(r'of\s+(\w+)\s*$', line)
+                if match:
+                    lojban_word = match.group(1)
+                    # Extract English keyword
+                    eng_match = re.match(r'&([^,]+)', line)
+                    if eng_match:
+                        english = eng_match.group(1).strip()
+                        # Skip very long phrases
+                        if len(english.split()) <= 4:
+                            yield (lojban_word, [english])

@@ -12,6 +12,8 @@ from .loaders import (
     load_cmavo,
     load_rafsi,
     load_jbovlaste,
+    load_noralujv,
+    load_engdict,
     DEFAULT_GISMU_PATH,
     DEFAULT_CMAVO_PATH,
     DEFAULT_RAFSI_PATH,
@@ -60,8 +62,19 @@ class DictionaryIndex:
         cmavo_path: Path = DEFAULT_CMAVO_PATH,
         rafsi_path: Path = DEFAULT_RAFSI_PATH,
         jbovlaste_path: Optional[Path] = None,
+        noralujv_path: Optional[Path] = None,
+        engdict_path: Optional[Path] = None,
     ) -> "DictionaryIndex":
-        """Load all dictionary sources and build indexes."""
+        """Load all dictionary sources and build indexes.
+
+        Args:
+            gismu_path: Path to gismu.txt (default: /usr/share/lojban/gismu.txt)
+            cmavo_path: Path to cmavo.txt (default: /usr/share/lojban/cmavo.txt)
+            rafsi_path: Path to rafsi.txt (default: /usr/share/lojban/rafsi.txt)
+            jbovlaste_path: Optional path to jbovlaste-en.xml for richer data
+            noralujv_path: Optional path to NORALUJV.txt for lujvo definitions
+            engdict_path: Optional path to ENGDICT.GIS for English keywords
+        """
 
         # Load from lojban-common files
         if gismu_path.exists():
@@ -79,6 +92,28 @@ class DictionaryIndex:
         if jbovlaste_path and jbovlaste_path.exists():
             for valsi in load_jbovlaste(jbovlaste_path):
                 self._add_valsi(valsi, override=True)
+
+        # Load lujvo definitions from NORALUJV.txt
+        if noralujv_path and noralujv_path.exists():
+            for lujvo in load_noralujv(noralujv_path):
+                # Only add if not already present (jbovlaste takes priority)
+                if lujvo.word.lower() not in self._lojban_index:
+                    self._add_valsi(lujvo)
+
+        # Enhance entries with additional English keywords from ENGDICT
+        if engdict_path and engdict_path.exists():
+            for lojban_word, keywords in load_engdict(engdict_path):
+                valsi = self._lojban_index.get(lojban_word.lower())
+                if valsi:
+                    for kw in keywords:
+                        normalized = self._normalize_english(kw)
+                        if normalized and normalized not in [
+                            self._normalize_english(k) for k in valsi.keywords
+                        ]:
+                            valsi.keywords.append(kw)
+                            # Also add to keyword index
+                            if valsi not in self._keyword_index[normalized]:
+                                self._keyword_index[normalized].append(valsi)
 
         return self
 
