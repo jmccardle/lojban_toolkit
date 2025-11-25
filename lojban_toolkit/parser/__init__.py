@@ -32,6 +32,16 @@ from .transform import (
     is_available,
     CamxesTransformer,
 )
+from .validator import (
+    ValidationIssue,
+    IssueSeverity,
+    PlaceValidationResult,
+    validate_place_structure,
+    get_place_info,
+    detect_parse_errors,
+    detect_unknown_words,
+    validate_all,
+)
 
 __all__ = [
     "ParseNode",
@@ -40,4 +50,12 @@ __all__ = [
     "parse",
     "is_available",
     "CamxesTransformer",
+    "ValidationIssue",
+    "IssueSeverity",
+    "PlaceValidationResult",
+    "validate_place_structure",
+    "get_place_info",
+    "detect_parse_errors",
+    "detect_unknown_words",
+    "validate_all",
 ]

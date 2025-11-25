@@ -407,5 +407,90 @@ def _print_tree(node, depth: int):
         _print_tree(child, depth + 1)
 
 
+@main.command()
+@click.argument("text")
+@click.option("--json", "-j", "as_json", is_flag=True, help="Output as JSON")
+@click.option("--warn-missing", "-w", is_flag=True,
+              help="Warn about unfilled place structure slots")
+def check(text: str, as_json: bool, warn_missing: bool):
+    """Check Lojban text for grammar issues.
+
+    Validates:
+    - Parse errors (invalid grammar)
+    - Unknown words with spelling suggestions
+    - Place structure usage (excess arguments)
+
+    Examples:
+        lojban check "mi klama lo zarci"
+        lojban check "mi xlama" --json
+    """
+    from .parser import parse as do_parse, validate_all, IssueSeverity
+    import json
+
+    index = get_index()
+    result = do_parse(text, index)
+
+    issues = validate_all(text, result, index, warn_missing_places=warn_missing)
+
+    if as_json:
+        output = {
+            "text": text,
+            "valid": result.success and not any(i.severity == IssueSeverity.ERROR for i in issues),
+            "parse_success": result.success,
+            "issues": [
+                {
+                    "severity": i.severity.name.lower(),
+                    "message": i.message,
+                    "word": i.word,
+                    "suggestion": i.suggestion,
+                }
+                for i in issues
+            ]
+        }
+        console.print(json.dumps(output, indent=2))
+        return
+
+    # Count issues by severity
+    errors = [i for i in issues if i.severity == IssueSeverity.ERROR]
+    warnings = [i for i in issues if i.severity == IssueSeverity.WARNING]
+    infos = [i for i in issues if i.severity == IssueSeverity.INFO]
+
+    # Summary line
+    if not issues:
+        console.print(f"[green]✓[/green] No issues found in: [cyan]{text}[/cyan]")
+        return
+
+    # Show summary
+    parts = []
+    if errors:
+        parts.append(f"[red]{len(errors)} error{'s' if len(errors) > 1 else ''}[/red]")
+    if warnings:
+        parts.append(f"[yellow]{len(warnings)} warning{'s' if len(warnings) > 1 else ''}[/yellow]")
+    if infos:
+        parts.append(f"[blue]{len(infos)} info[/blue]")
+
+    console.print(f"Found {', '.join(parts)} in: [cyan]{text}[/cyan]")
+    console.print()
+
+    # Show issues grouped by severity
+    if errors:
+        for issue in errors:
+            console.print(f"[red]✗ ERROR:[/red] {issue.message}")
+            if issue.suggestion:
+                console.print(f"  [dim]→ {issue.suggestion}[/dim]")
+
+    if warnings:
+        for issue in warnings:
+            console.print(f"[yellow]⚠ WARNING:[/yellow] {issue.message}")
+            if issue.suggestion:
+                console.print(f"  [dim]→ {issue.suggestion}[/dim]")
+
+    if infos:
+        for issue in infos:
+            console.print(f"[blue]ℹ INFO:[/blue] {issue.message}")
+            if issue.suggestion:
+                console.print(f"  [dim]→ {issue.suggestion}[/dim]")
+
+
 if __name__ == "__main__":
     main()

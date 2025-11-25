@@ -88,6 +88,20 @@ class DictionaryIndex:
 
         # Add to primary index
         if override or word not in self._lojban_index:
+            # If overriding and existing is a Gismu, preserve place structure
+            existing = self._lojban_index.get(word)
+            if override and existing and isinstance(existing, Gismu):
+                # Keep the Gismu with its place structure, but update other fields
+                if valsi.glosswords:
+                    existing.glosswords = valsi.glosswords
+                if valsi.keywords:
+                    existing.keywords = valsi.keywords
+                if valsi.notes:
+                    existing.notes = valsi.notes
+                # Keep definition if jbovlaste has richer one
+                if valsi.definition and len(valsi.definition) > len(existing.definition):
+                    existing.definition = valsi.definition
+                valsi = existing  # Use the merged Gismu
             self._lojban_index[word] = valsi
 
         # Index by glosswords
